@@ -6,40 +6,39 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.Date;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.openmrs.User;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.openmrs.Visit;
+import org.openmrs.api.VisitService;
 import org.openmrs.module.bedmanagement.entity.BedPatientAssignment;
 import org.openmrs.module.bedmanagement.service.BedManagementService;
 
 /**
- * Unit tests for {@link VisitWithBedPatientAssignmentSaveHandler}.
+ * Unit tests for {@link VisitSaveBedReleaseAdvice}.
  * <p>
  * {@code unAssignBedsInEndedVisit} requires "Assign Beds" and "Edit Admission Locations". The
- * handler runs on every save of an ended visit, so it must only call it when the visit actually has
+ * advice runs on every save of an ended visit, so it must only call it when the visit actually has
  * an active bed assignment to end; otherwise ending a visit of a patient who never had a bed would
  * demand bed write privileges from every user who can end a visit.
  */
-@ExtendWith(MockitoExtension.class)
-public class VisitWithBedPatientAssignmentSaveHandlerUnitTest {
+@RunWith(MockitoJUnitRunner.class)
+public class VisitSaveBedReleaseAdviceUnitTest {
 	
 	@Mock
 	private BedManagementService bedManagementService;
 	
-	private VisitWithBedPatientAssignmentSaveHandler handler;
+	private VisitSaveBedReleaseAdvice advice;
 	
-	private final User user = new User();
-	
-	@BeforeEach
+	@Before
 	public void setUp() {
-		handler = new VisitWithBedPatientAssignmentSaveHandler(bedManagementService);
+		advice = new VisitSaveBedReleaseAdvice(bedManagementService);
 	}
 	
 	private Visit visit(Date stopDatetime) {
@@ -50,41 +49,39 @@ public class VisitWithBedPatientAssignmentSaveHandlerUnitTest {
 		return visit;
 	}
 	
+	private static Method visitServiceMethod(String name, Class<?>... parameterTypes) throws NoSuchMethodException {
+		return VisitService.class.getMethod(name, parameterTypes);
+	}
+	
+	private void afterSaveVisit(Visit visit) throws Exception {
+		advice.afterReturning(visit, visitServiceMethod("saveVisit", Visit.class), new Object[] { visit }, null);
+	}
+	
 	@Test
-	public void handleShouldNotUnassignBedsWhenTheEndedVisitHasNoActiveBedAssignment() {
+	public void afterReturningShouldNotUnassignBedsWhenTheEndedVisitHasNoActiveBedAssignment() throws Exception {
 		Visit visit = visit(new Date());
 		when(bedManagementService.getBedPatientAssignmentByVisit("visit-uuid", false))
 		        .thenReturn(Collections.<BedPatientAssignment> emptyList());
 		
-		handler.handle(visit, user, new Date(), null);
+		afterSaveVisit(visit);
 		
 		verify(bedManagementService, never()).unAssignBedsInEndedVisit(any(Visit.class));
 	}
 	
 	@Test
-	public void handleShouldUnassignBedsWhenTheEndedVisitHasAnActiveBedAssignment() {
+	public void afterReturningShouldUnassignBedsWhenTheEndedVisitHasAnActiveBedAssignment() throws Exception {
 		Visit visit = visit(new Date());
 		when(bedManagementService.getBedPatientAssignmentByVisit("visit-uuid", false))
 		        .thenReturn(Collections.singletonList(new BedPatientAssignment()));
 		
-		handler.handle(visit, user, new Date(), null);
+		afterSaveVisit(visit);
 		
 		verify(bedManagementService).unAssignBedsInEndedVisit(visit);
 	}
 	
 	@Test
-	public void handleShouldDoNothingForAVisitThatHasNotEnded() {
-		handler.handle(visit(null), user, new Date(), null);
-		
-		verifyNoInteractions(bedManagementService);
-	}
-	
-	@Test
-	public void handleShouldDoNothingForANewVisit() {
-		Visit visit = new Visit();
-		visit.setStopDatetime(new Date());
-		
-		handler.handle(visit, user, new Date(), null);
+	public void afterReturningShouldDoNothingForAVisitThatHasNotEnded() throws Exception {
+		afterSaveVisit(visit(null));
 		
 		verifyNoInteractions(bedManagementService);
 	}

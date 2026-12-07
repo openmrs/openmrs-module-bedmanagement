@@ -28,6 +28,12 @@
     <!-- Module Activator -->
 	<activator>${project.parent.groupId}.${project.parent.artifactId}.BedManagementActivator</activator>
 	
+	<!-- Releases a visit's beds after the visit is saved with a stop datetime -->
+	<advice>
+		<point>org.openmrs.api.VisitService</point>
+		<class>org.openmrs.module.bedmanagement.aop.VisitSaveBedReleaseAdvisor</class>
+	</advice>
+	
 	<!-- Maps hibernate file's, if present -->
 	<mappingFiles>
         Bed.hbm.xml
