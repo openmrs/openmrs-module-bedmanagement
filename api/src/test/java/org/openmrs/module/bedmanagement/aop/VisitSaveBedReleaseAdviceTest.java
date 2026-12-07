@@ -4,15 +4,19 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.fail;
 
+import java.util.Calendar;
 import java.util.Date;
 
 import org.openmrs.Person;
 import org.openmrs.PersonName;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.UsernamePasswordCredentials;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.openmrs.Patient;
@@ -25,15 +29,28 @@ import org.openmrs.module.bedmanagement.service.BedManagementService;
 import org.openmrs.test.BaseModuleContextSensitiveTest;
 import org.springframework.beans.factory.annotation.Autowired;
 
-public class VisitWithBedPatientAssignmentSaveHandlerTest extends BaseModuleContextSensitiveTest {
+/**
+ * Tests {@link VisitSaveBedReleaseAdvice} through {@link VisitService}. Tests do not load the
+ * module's {@code config.xml}, so the advice is added to the service here the way the module loader
+ * adds it.
+ */
+public class VisitSaveBedReleaseAdviceTest extends BaseModuleContextSensitiveTest {
 	
 	@Autowired
 	private BedManagementService bedManagementService;
+	
+	private final VisitSaveBedReleaseAdvice advice = new VisitSaveBedReleaseAdvice();
 	
 	@Before
 	public void beforeAllTests() throws Exception {
 		executeDataSet("testPatientsDataset.xml");
 		executeDataSet("bedManagementDAOComponentTestDataset.xml");
+		Context.addAdvice(VisitService.class, advice);
+	}
+	
+	@After
+	public void removeAdvice() {
+		Context.removeAdvice(VisitService.class, advice);
 	}
 	
 	@Test
@@ -52,6 +69,29 @@ public class VisitWithBedPatientAssignmentSaveHandlerTest extends BaseModuleCont
 		
 		BedDetails updatedBedDetails = bedManagementService.getBedAssignmentDetailsByPatient(patient);
 		assertThat("Bed failed to unassign when corresponding visit ends", updatedBedDetails, is(nullValue()));
+	}
+	
+	@Test
+	public void rejectedVisitEditShouldNotReleaseTheBed() {
+		VisitService visitService = Context.getVisitService();
+		Patient patient = Context.getPatientService().getPatient(1001);
+		assertThat("Invalid test data, patient has no bed assigned",
+		    bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
+		
+		Visit visit = visitService.getVisit(1001);
+		Calendar beforeStart = Calendar.getInstance();
+		beforeStart.setTime(visit.getStartDatetime());
+		beforeStart.add(Calendar.DAY_OF_MONTH, -1);
+		visit.setStopDatetime(beforeStart.getTime());
+		try {
+			visitService.saveVisit(visit);
+			fail("Expected the visit to be rejected for ending before it starts");
+		}
+		catch (ValidationException expected) {}
+		Context.evictFromSession(visit);
+		
+		assertThat("Bed released for a visit edit that was rejected",
+		    bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
 	}
 	
 	/**
