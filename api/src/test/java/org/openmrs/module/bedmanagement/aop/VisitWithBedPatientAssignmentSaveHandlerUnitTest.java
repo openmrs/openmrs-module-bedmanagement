@@ -9,11 +9,11 @@ import static org.mockito.Mockito.when;
 import java.util.Collections;
 import java.util.Date;
 
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.MockitoJUnitRunner;
 import org.openmrs.User;
 import org.openmrs.Visit;
 import org.openmrs.module.bedmanagement.entity.BedPatientAssignment;
@@ -22,12 +22,13 @@ import org.openmrs.module.bedmanagement.service.BedManagementService;
 /**
  * Unit tests for {@link VisitWithBedPatientAssignmentSaveHandler}.
  * <p>
- * {@code unAssignBedsInEndedVisit} requires "Assign Beds" and "Edit Admission Locations". The
- * handler runs on every save of an ended visit, so it must only call it when the visit actually has
- * an active bed assignment to end; otherwise ending a visit of a patient who never had a bed would
- * demand bed write privileges from every user who can end a visit.
+ * Releasing a bed requires "Assign Beds" and "Edit Admission Locations". The handler runs on every
+ * save of an ended visit, so it must only require them when the visit actually has an active bed
+ * assignment to end; otherwise ending a visit of a patient who never had a bed would demand bed
+ * write privileges from every user who can end a visit. Releasing a bed is tested in
+ * {@link VisitWithBedPatientAssignmentSaveHandlerTest}, because the privilege check needs a user.
  */
-@ExtendWith(MockitoExtension.class)
+@RunWith(MockitoJUnitRunner.class)
 public class VisitWithBedPatientAssignmentSaveHandlerUnitTest {
 	
 	@Mock
@@ -37,7 +38,7 @@ public class VisitWithBedPatientAssignmentSaveHandlerUnitTest {
 	
 	private final User user = new User();
 	
-	@BeforeEach
+	@Before
 	public void setUp() {
 		handler = new VisitWithBedPatientAssignmentSaveHandler(bedManagementService);
 	}
@@ -59,17 +60,6 @@ public class VisitWithBedPatientAssignmentSaveHandlerUnitTest {
 		handler.handle(visit, user, new Date(), null);
 		
 		verify(bedManagementService, never()).unAssignBedsInEndedVisit(any(Visit.class));
-	}
-	
-	@Test
-	public void handleShouldUnassignBedsWhenTheEndedVisitHasAnActiveBedAssignment() {
-		Visit visit = visit(new Date());
-		when(bedManagementService.getBedPatientAssignmentByVisit("visit-uuid", false))
-		        .thenReturn(Collections.singletonList(new BedPatientAssignment()));
-		
-		handler.handle(visit, user, new Date(), null);
-		
-		verify(bedManagementService).unAssignBedsInEndedVisit(visit);
 	}
 	
 	@Test
