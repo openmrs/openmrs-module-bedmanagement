@@ -4,15 +4,20 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.fail;
 
+import java.util.Calendar;
 import java.util.Date;
+import java.util.List;
 
 import org.openmrs.Person;
 import org.openmrs.PersonName;
 import org.openmrs.User;
 import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.api.ValidationException;
 import org.openmrs.api.context.UsernamePasswordCredentials;
 
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.openmrs.Patient;
@@ -21,19 +26,33 @@ import org.openmrs.api.PatientService;
 import org.openmrs.api.VisitService;
 import org.openmrs.api.context.Context;
 import org.openmrs.module.bedmanagement.BedDetails;
+import org.openmrs.module.bedmanagement.entity.BedPatientAssignment;
 import org.openmrs.module.bedmanagement.service.BedManagementService;
 import org.openmrs.test.BaseModuleContextSensitiveTest;
 import org.springframework.beans.factory.annotation.Autowired;
 
-public class VisitWithBedPatientAssignmentSaveHandlerTest extends BaseModuleContextSensitiveTest {
+/**
+ * Tests {@link VisitSaveBedReleaseAdvice} through {@link VisitService}. Tests do not load the
+ * module's {@code config.xml}, so the advisor is added to the service here the way the module
+ * loader adds it.
+ */
+public class VisitSaveBedReleaseAdviceTest extends BaseModuleContextSensitiveTest {
 	
 	@Autowired
 	private BedManagementService bedManagementService;
+	
+	private final VisitSaveBedReleaseAdvisor advisor = new VisitSaveBedReleaseAdvisor();
 	
 	@Before
 	public void beforeAllTests() throws Exception {
 		executeDataSet("testPatientsDataset.xml");
 		executeDataSet("bedManagementDAOComponentTestDataset.xml");
+		Context.addAdvisor(VisitService.class, advisor);
+	}
+	
+	@After
+	public void removeAdvisor() {
+		Context.removeAdvisor(VisitService.class, advisor);
 	}
 	
 	@Test
@@ -52,6 +71,103 @@ public class VisitWithBedPatientAssignmentSaveHandlerTest extends BaseModuleCont
 		
 		BedDetails updatedBedDetails = bedManagementService.getBedAssignmentDetailsByPatient(patient);
 		assertThat("Bed failed to unassign when corresponding visit ends", updatedBedDetails, is(nullValue()));
+	}
+	
+	@Test
+	public void savingAVisitWithAStopTimeShouldReleaseTheBed() {
+		VisitService visitService = Context.getVisitService();
+		Patient patient = Context.getPatientService().getPatient(1001);
+		assertThat("Invalid test data, patient has no bed assigned",
+		    bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
+		
+		Visit visit = visitService.getVisit(1001);
+		visit.setStopDatetime(new Date());
+		visitService.saveVisit(visit);
+		
+		assertThat(bedManagementService.getBedAssignmentDetailsByPatient(patient), is(nullValue()));
+	}
+	
+	@Test
+	public void savingAVisitThatHasNotEndedShouldKeepTheBed() {
+		VisitService visitService = Context.getVisitService();
+		Patient patient = Context.getPatientService().getPatient(1001);
+		
+		Visit visit = visitService.getVisit(1001);
+		visit.setVisitType(visitService.getVisitType(2));
+		visitService.saveVisit(visit);
+		
+		assertThat(bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
+	}
+	
+	@Test
+	public void creatingAVisitWithAStopTimeShouldKeepThePatientsBed() {
+		VisitService visitService = Context.getVisitService();
+		Patient patient = Context.getPatientService().getPatient(1001);
+		Visit existingVisit = visitService.getVisit(1001);
+		
+		Calendar start = Calendar.getInstance();
+		start.setTime(existingVisit.getStartDatetime());
+		start.add(Calendar.YEAR, -1);
+		Calendar stop = (Calendar) start.clone();
+		stop.add(Calendar.DAY_OF_MONTH, 1);
+		Visit visit = new Visit(patient, existingVisit.getVisitType(), start.getTime());
+		visit.setStopDatetime(stop.getTime());
+		visit.setLocation(existingVisit.getLocation());
+		visitService.saveVisit(visit);
+		
+		assertThat(visit.getVisitId(), is(notNullValue()));
+		assertThat(bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
+	}
+	
+	@Test
+	public void savingAnEndedVisitAgainShouldNotChangeItsBedAssignment() {
+		VisitService visitService = Context.getVisitService();
+		Visit visit = visitService.getVisit(1001);
+		visit.setStopDatetime(new Date());
+		visitService.saveVisit(visit);
+		Context.flushSession();
+		Context.clearSession();
+		Date endDatetime = endedAssignment(visit.getUuid()).getEndDatetime();
+		
+		visit = visitService.getVisit(1001);
+		visit.setVisitType(visitService.getVisitType(2));
+		visitService.saveVisit(visit);
+		Context.flushSession();
+		Context.clearSession();
+		
+		assertThat(endedAssignment(visit.getUuid()).getEndDatetime(), is(endDatetime));
+	}
+	
+	private BedPatientAssignment endedAssignment(String visitUuid) {
+		assertThat(bedManagementService.getBedPatientAssignmentByVisit(visitUuid, false).isEmpty(), is(true));
+		List<BedPatientAssignment> assignments = bedManagementService.getBedPatientAssignmentByVisit(visitUuid, true);
+		assertThat(assignments.size(), is(1));
+		return assignments.get(0);
+	}
+	
+	@Test
+	public void rejectedVisitEditShouldNotBeStoredOrReleaseTheBed() {
+		VisitService visitService = Context.getVisitService();
+		Patient patient = Context.getPatientService().getPatient(1001);
+		assertThat("Invalid test data, patient has no bed assigned",
+		    bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
+		
+		Visit visit = visitService.getVisit(1001);
+		Calendar beforeStart = Calendar.getInstance();
+		beforeStart.setTime(visit.getStartDatetime());
+		beforeStart.add(Calendar.DAY_OF_MONTH, -1);
+		visit.setStopDatetime(beforeStart.getTime());
+		try {
+			visitService.saveVisit(visit);
+			fail("Expected the visit to be rejected for ending before it starts");
+		}
+		catch (ValidationException expected) {}
+		Context.clearSession();
+		
+		assertThat("Rejected visit edit was stored", visitService.getVisit(1001).getStopDatetime(), is(nullValue()));
+		
+		assertThat("Bed released for a visit edit that was rejected",
+		    bedManagementService.getBedAssignmentDetailsByPatient(patient), is(notNullValue()));
 	}
 	
 	/**
