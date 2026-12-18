@@ -31,9 +31,8 @@ public class BedDetailsResourceSearchHandler implements SearchHandler {
 	
 	@Override
 	public SearchConfig getSearchConfig() {
-		SearchQuery searchQuery = new SearchQuery.Builder(
-		        "Allows you to fetch bed details of a patient by visit uuid, even if the patient is discharged")
-		                .withRequiredParameters("visitUuid").build();
+		String description = "Allows you to fetch bed details of a patient by visit uuid, even if the patient is discharged";
+		SearchQuery searchQuery = new SearchQuery.Builder(description).withRequiredParameters("visitUuid").build();
 		return new SearchConfig("bedDetailsFromVisit", RestConstants.VERSION_1 + "/beds", Arrays.asList("1.10.* - 9.*"),
 		        searchQuery);
 	}
