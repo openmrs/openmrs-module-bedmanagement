@@ -21,8 +21,12 @@ import org.apache.commons.logging.LogFactory;
 import org.openmrs.User;
 import org.openmrs.Visit;
 import org.openmrs.annotation.Handler;
+import org.openmrs.api.APIAuthenticationException;
+import org.openmrs.api.context.Context;
 import org.openmrs.api.handler.SaveHandler;
-import org.openmrs.module.bedmanagement.BedDetails;
+import org.openmrs.module.bedmanagement.constants.BedStatus;
+import org.openmrs.module.bedmanagement.entity.Bed;
+import org.openmrs.module.bedmanagement.entity.BedPatientAssignment;
 import org.openmrs.module.bedmanagement.service.BedManagementService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -42,14 +46,41 @@ public class VisitWithBedPatientAssignmentSaveHandler implements SaveHandler<Vis
 	
 	@Override
 	public void handle(Visit visit, User user, Date date, String s) {
-		// unAssignBedsInEndedVisit requires "Assign Beds" and "Edit Admission
-		// Locations", and this handler runs on every save of an ended visit. Only
-		// call it when there is a bed to free, so ending a visit of a patient who
-		// has no bed needs no bed write privilege.
-		if (visit.getVisitId() != null && visit.getStopDatetime() != null
-		        && !bedManagementService.getBedPatientAssignmentByVisit(visit.getUuid(), false).isEmpty()) {
-			log.debug("Unassigning bed from patient due to stopped visit on " + visit.getStopDatetime());
-			bedManagementService.unAssignBedsInEndedVisit(visit);
+		if (visit.getVisitId() == null || visit.getStopDatetime() == null) {
+			return;
+		}
+		List<BedPatientAssignment> activeAssignments = bedManagementService.getBedPatientAssignmentByVisit(visit.getUuid(),
+		    false);
+		// Releasing a bed requires "Assign Beds" and "Edit Admission Locations", and
+		// this handler runs on every save of an ended visit. Only check them when
+		// there is a bed to free, so ending a visit of a patient who has no bed needs
+		// no bed write privilege.
+		if (activeAssignments.isEmpty()) {
+			return;
+		}
+		for (String privilege : new String[] { "Assign Beds", "Edit Admission Locations" }) {
+			if (!Context.hasPrivilege(privilege)) {
+				throw new APIAuthenticationException(Context.getMessageSourceService().getMessage("error.privilegesRequired",
+				    new Object[] { privilege }, null));
+			}
+		}
+		// As in EncounterWithBedPatientAssignmentSaveHandler (BED-39), change the
+		// loaded objects in place instead of calling unAssignBedsInEndedVisit: its
+		// transaction would commit before validation and store a visit edit that
+		// validation then rejects. These changes are stored by saveVisit's own
+		// transaction, only if validation passes.
+		log.debug("Unassigning bed from patient due to stopped visit on " + visit.getStopDatetime());
+		for (BedPatientAssignment assignment : activeAssignments) {
+			assignment.setEndDatetime(visit.getStopDatetime());
+			Bed bed = assignment.getBed();
+			BedStatus status = BedStatus.AVAILABLE;
+			for (BedPatientAssignment current : bedManagementService.getBedDetailsByUuid(bed.getUuid())
+			        .getCurrentAssignments()) {
+				if (!current.getPatient().equals(visit.getPatient())) {
+					status = BedStatus.OCCUPIED;
+				}
+			}
+			bed.setStatus(status.toString());
 		}
 	}
 }
